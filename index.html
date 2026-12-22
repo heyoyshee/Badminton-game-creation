@@ -1,17 +1,170 @@
-Create a 2D badminton game that runs in a web browser, as a single HTML file.
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Badminton Game</title>
+<style>
+body{margin:0;background:#12352b;color:#fff;font:16px system-ui,sans-serif;text-align:center;user-select:none;-webkit-user-select:none}
+canvas{width:100%;max-width:800px;display:block;margin:auto;background:#bfe3f2}
+button{font:inherit;font-weight:700;margin:6px 3px;padding:12px 18px;border:0;border-radius:8px;background:#ffd23f;color:#12352b;touch-action:none}
+</style>
+</head>
+<body>
+<canvas id="c" width="800" height="400"></canvas>
+<div>
+<button data-k="ArrowLeft">◀</button>
+<button data-k="ArrowRight">▶</button>
+<button data-k="ArrowUp">Jump</button>
+<button data-k=" ">Hit</button>
+</div>
+<div id="menu">
+<button onclick="start(0)">Easy</button>
+<button onclick="start(1)">Medium</button>
+<button onclick="start(2)">Hard</button>
+<button onclick="paused=!paused">Pause</button>
+<button onclick="start(level)">Restart</button>
+</div>
+<p>Choose a level to start. Arrows move and jump, Space hits, P pauses. Hold ◀ while hitting for a drop shot, ▶ for a deep shot.</p>
+<script>
+const g=document.getElementById('c').getContext('2d');
+const FLOOR=360,NET=250,D=0.98,G=0.25,keys={};
+const LEVELS=[{speed:2.8,miss:.3},{speed:3.8,miss:.15},{speed:5,miss:.05}];
+let level=1,state='menu',paused=false,score,server,p,cpu,s,last,wait,msg,audio;
 
-Gameplay:
-- Side view of a court with a net in the middle.
-- I control the left player and the computer controls the right player.
-- The shuttlecock should feel realistic: fast when hit, then slowing down and dropping steeply.
-- A point is scored when the shuttle lands on the opponent's side. It is a fault if it goes out or fails to cross the net.
-- The first to 21 points wins, with a 2-point lead needed, up to a maximum of 30.
+function beep(f){
+  try{
+    audio=audio||new AudioContext();
+    const o=audio.createOscillator(),v=audio.createGain();
+    o.frequency.value=f;v.gain.value=.08;
+    o.connect(v);v.connect(audio.destination);
+    o.start();o.stop(audio.currentTime+.07);
+  }catch(e){}
+}
+function start(l){level=l;score=[0,0];server=0;paused=false;msg='';serve();}
+function serve(){
+  p={x:200,y:FLOOR,vy:0,swing:0,dir:1};
+  cpu={x:600,y:FLOOR,vy:0,swing:0,dir:-1,miss:false};
+  s={x:0,y:0,vx:0,vy:0};
+  state='serve';last=server;wait=60;
+}
+// Finds the speed that carries the shuttle to tx, clearing the net
+function shoot(tx,n,who){
+  for(;n<200;n+=4){
+    const S=(1-D**n)/(1-D),T=G/(1-D);
+    const vx=(tx-s.x)/S,vy=(FLOOR-s.y-n*T)/S+T;
+    let x=s.x,y=s.y,a=vx,b=vy,ok=false;
+    for(let i=0;i<n;i++){
+      const old=x;x+=a;y+=b;a*=D;b=b*D+G;
+      if((old-400)*(x-400)<=0){ok=y<NET-10;break;}
+    }
+    if(ok||n>=196){s.vx=vx;s.vy=vy;break;}
+  }
+  last=who;state='rally';beep(who?440:660);
+  cpu.miss=who===0&&Math.random()<LEVELS[level].miss;
+}
+function reach(q){return Math.hypot(s.x-(q.x+q.dir*20),s.y-(q.y-70))<55;}
+function move(q,dx,jump){
+  q.x+=dx;
+  q.x=q.dir>0?Math.max(30,Math.min(375,q.x)):Math.max(425,Math.min(770,q.x));
+  if(jump&&q.y>=FLOOR)q.vy=-10;
+  q.y+=q.vy;q.vy+=.55;
+  if(q.y>=FLOOR){q.y=FLOOR;q.vy=0;}
+  if(q.swing>0)q.swing--;
+}
+function point(w){
+  score[w]++;server=w;beep(220);
+  const a=score[w],b=score[1-w];
+  if((a>=21&&a-b>=2)||a>=30){state='over';msg=w?'Computer wins':'You win!';}
+  else{msg=w?'Point: computer':'Point: you';serve();}
+}
+function update(){
+  if(paused||state==='menu'||state==='over')return;
+  move(p,((keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0))*5,keys.ArrowUp);
+  let target=600;
+  if(state==='rally'&&last===0){
+    let x=s.x,y=s.y,a=s.vx,b=s.vy;
+    for(let i=0;i<200&&!(b>0&&y>FLOOR-80);i++){x+=a;y+=b;a*=D;b=b*D+G;}
+    if(x>400)target=x+20+(cpu.miss?90:0);
+  }
+  const sp=LEVELS[level].speed;
+  move(cpu,Math.max(-sp,Math.min(sp,target-cpu.x)),false);
 
-Controls:
-- Left and right arrow keys to move, up arrow to jump, space bar to hit.
-- On-screen buttons for phones.
-
-Features:
-- Start screen, scoreboard, pause and restart buttons.
-- Easy, medium and hard levels.
-- Simple, colorful graphics and hit sounds.
+  if(state==='serve'){
+    const q=server?cpu:p;
+    s.x=q.x+q.dir*20;s.y=q.y-60;
+    if(server===0&&keys[' ']){p.swing=12;shoot(600+Math.random()*120,65,0);}
+    if(server===1&&--wait<0){cpu.swing=12;shoot(80+Math.random()*200,65,1);}
+    return;
+  }
+  if(p.swing&&last!==0&&reach(p)){
+    const tx=keys.ArrowLeft?450:keys.ArrowRight?755+Math.random()*45:560+Math.random()*160;
+    const smash=p.y<FLOOR-20&&s.y<NET-30;
+    shoot(tx,smash?28:keys.ArrowLeft?45:60,0);
+  }
+  if(last!==1&&!cpu.miss&&reach(cpu)){
+    cpu.swing=12;shoot(50+Math.random()*300,level===2?45:60,1);
+  }
+  const old=s.x;
+  s.x+=s.vx;s.y+=s.vy;s.vx*=D;s.vy=s.vy*D+G;
+  if((old-400)*(s.x-400)<=0&&s.y>NET){s.x=old;s.vx*=-.1;beep(150);}
+  if(s.y>=FLOOR){
+    if(s.x<20||s.x>780)point(1-last);
+    else point(s.x<400?1:0);
+  }
+}
+function line(a,b,c,d,col,w){
+  g.strokeStyle=col;g.lineWidth=w;g.beginPath();g.moveTo(a,b);g.lineTo(c,d);g.stroke();
+}
+function dot(x,y,r,col){g.fillStyle=col;g.beginPath();g.arc(x,y,r,0,7);g.fill();}
+function player(q,col){
+  dot(q.x,q.y-62,11,col);
+  line(q.x,q.y-52,q.x,q.y-22,col,8);
+  line(q.x,q.y-22,q.x-10,q.y,col,6);
+  line(q.x,q.y-22,q.x+10,q.y,col,6);
+  const rx=q.x+q.dir*(q.swing?34:22),ry=q.y-(q.swing?65:80);
+  line(q.x,q.y-45,rx,ry,'#333',3);
+  g.strokeStyle='#333';g.beginPath();g.arc(rx,ry,11,0,7);g.stroke();
+}
+function text(t,y,size){
+  g.fillStyle='#12352b';g.textAlign='center';
+  g.font='bold '+size+'px system-ui';g.fillText(t,400,y);
+}
+function draw(){
+  g.clearRect(0,0,800,400);
+  g.fillStyle='#2e8b57';g.fillRect(0,FLOOR,800,40);
+  line(20,FLOOR+3,780,FLOOR+3,'#fff',4);
+  line(400,NET,400,FLOOR,'#fff',5);
+  if(state==='menu'){text('Badminton',180,48);text('Choose Easy, Medium or Hard',220,20);return;}
+  player(p,'#d7263d');player(cpu,'#1b4f9c');
+  dot(s.x,s.y,6,'#fff');dot(s.x,s.y,3,'#e8871e');
+  text(score[0]+'  :  '+score[1],45,36);
+  if(paused)text('Paused',140,32);
+  else if(state==='over')text(msg+' Press Restart',140,28);
+  else if(state==='serve')text(server?msg:'Your serve: press Hit',140,22);
+}
+function press(k,down){
+  keys[k]=down;
+  if(down&&k===' '&&p)p.swing=12;
+}
+onkeydown=e=>{
+  if(e.key.startsWith('Arrow')||e.key===' ')e.preventDefault();
+  if(e.key==='p')paused=!paused;
+  if(!e.repeat)press(e.key,true);
+};
+onkeyup=e=>press(e.key,false);
+document.querySelectorAll('[data-k]').forEach(b=>{
+  b.onpointerdown=()=>press(b.dataset.k,true);
+  b.onpointerup=b.onpointerleave=b.onpointercancel=()=>press(b.dataset.k,false);
+});
+document.querySelectorAll('#menu button').forEach(b=>b.addEventListener('click',()=>b.blur()));
+let prev=0,acc=0;
+function loop(t){
+  acc+=Math.min(t-prev,100);prev=t;
+  while(acc>=1000/60){update();acc-=1000/60;}
+  draw();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
